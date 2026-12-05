@@ -2,6 +2,8 @@ import os
 import torch
 
 from dataset import KalantariHDRDataset
+from train import train
+from test import test
 
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -15,5 +17,7 @@ if __name__ == "__main__":
     
     ds = KalantariHDRDataset(trainDir)
     ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
-    
     print(f"Total de cenas encontradas: {len(ds)}")
+    
+    train()
+    test()
