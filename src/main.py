@@ -15,9 +15,12 @@ if __name__ == "__main__":
     trainDir = os.path.join(baseDir, "dataset", "Training")
     patchesDir = os.path.join(baseDir, "dataset", "patches")
     
-    ds = KalantariHDRDataset(trainDir)
-    ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
-    print(f"Total de cenas encontradas: {len(ds)}")
+    if not os.path.exists(os.path.join(patchesDir, "ldrs.npy")):
+        ds = KalantariHDRDataset(trainDir)
+        ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
+        print(f"Total de cenas encontradas: {len(ds)}")
+    else:
+        print("Patches já encontrados em disco, pulando preparação.")
     
     train()
     test()

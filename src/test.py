@@ -50,16 +50,13 @@ def test():
             inp, trueHdr = testDs[idx]
             
             inpBatch = inp.unsqueeze(0).to(device)
-            trueHdrBatch = trueHdr.unsqueeze(0).to(device)
-            
             predHdr = model(inpBatch)
-
             saveHdr(predHdr, os.path.join(outDir, f"{sceneName}_pred.hdr"))
             
             refLdr = inpBatch[:, 3:6, :, :]
             imgRef = tensorToUint8Bgr(refLdr)
             imgPred = tonemapDisplay(predHdr)
-            hdr = tonemapDisplay(trueHdrBatch)
+            hdr = tonemapDisplay(trueHdr)
 
             comparison = np.hstack([imgRef, imgPred, hdr])
             cv.imwrite(os.path.join(outDir, f"{sceneName}_comp.png"), comparison)

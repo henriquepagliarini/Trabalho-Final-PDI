@@ -10,8 +10,8 @@ import torch
 COLORS_PERMS = list(itertools.permutations([0, 1, 2]))
 
 class KalantariHDRDataset(Dataset):
-    def __init__(self, dataDir='./', patchSize=40, usePatches=True, isTrain=True):
-        self.dataDir = dataDir;
+    def __init__(self, dataDir='./', patchSize=40, isTrain=True):
+        self.dataDir = dataDir
         self.isTrain = isTrain
         self.patchSize = patchSize
         

@@ -34,7 +34,7 @@ def train():
     
     model = HDRWeightEstimator().to(device)
     criterion = uLaW2Loss(u=5000.0)
-    optmizer = torch.optim.Adam(model.parameters(), lr=lr)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     
     bestLoss = float("inf")
     startTime = time.time()
@@ -48,11 +48,11 @@ def train():
             inp = inp.to(device)
             hdr = hdr.to(device)
             
-            optmizer.zero_grad()
+            optimizer.zero_grad()
             pred = model(inp)
             loss = criterion(pred, hdr)
             loss.backward()
-            optmizer.step()
+            optimizer.step()
             
             runningLoss += loss.item() * inp.size(0)
         
