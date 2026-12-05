@@ -2,8 +2,6 @@ import os
 import torch
 
 from dataset import KalantariHDRDataset
-from model import HDRWeightEstimator
-from losses import uLaW2Loss
 
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

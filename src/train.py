@@ -17,7 +17,7 @@ def train():
     ckptDir = os.path.join(baseDir, "checkpoints")
     os.makedirs(ckptDir, exist_ok=True)
     
-    epochs = 10
+    epochs = 50
     batchSize = 128
     lr = 1e-4
     patchSize = 40
