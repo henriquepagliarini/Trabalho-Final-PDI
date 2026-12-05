@@ -5,6 +5,7 @@ import numpy as np
 import random
 import itertools
 from torch.utils.data import Dataset
+import torch
 
 COLORS_PERMS = list(itertools.permutations([0, 1, 2]))
 
@@ -13,6 +14,7 @@ class KalantariHDRDataset(Dataset):
         self.dataDir = dataDir;
         self.sceneDirs = sorted([d for d in glob.glob(os.path.join(dataDir, "*")) if os.path.isdir(d)])
         self.isTrain = isTrain
+        self.patchSize = patchSize
         
         if not self.sceneDirs:
             raise ValueError(f"Nenhuma pasta encontrada em {dataDir}.")
@@ -49,28 +51,30 @@ class KalantariHDRDataset(Dataset):
         return np.maximum(hdr, 0.0)
     
     def _augment(self, ldrs, trueHdr):
-        
-        flip = False
-        dgr = 0
+        if self.patchSize is not None:
+            h, w = trueHdr.shape
+            x = random.randint(0, h - self.patchSize)
+            y = random.randint(0, w - self.patchSize)
+            ldrs = [img[x:x + self.patchSize, y:y + self.patchSize] for img in ldrs]
+            trueHdr = trueHdr[x:x + self.patchSize, y:y + self.patchSize]
+            
         # 0, 90, 180 e 270 graus
         k = random.randint(0, 3)
         if k > 0:
             ldrs = [np.rot90(img, k) for img in ldrs]
             trueHdr = np.rot90(trueHdr, k)
-            dgr = k
         
         # 50% de chande de flipar horizontal
         if random.random() < 0.5:
             ldrs = [np.fliplr(img) for img in ldrs]
             trueHdr = np.fliplr(trueHdr)
-            flip = True
             
         # Escolhe uma permutação para trocar os canais rgb
         perm = random.choice(COLORS_PERMS)
         ldrs = [img[:, :, perm].copy() for img in ldrs]
         trueHdr = trueHdr[:, :, perm].copy()
         
-        return ldrs, trueHdr, flip, dgr
+        return ldrs, trueHdr
         
     def __getitem__(self, idx):
         sceneDir = self.sceneDirs[idx]
@@ -84,11 +88,13 @@ class KalantariHDRDataset(Dataset):
         trueHdr = self._readHdr(hdrPath)
         
         if self.isTrain:
-            ldrs, trueHdr, flip, dgr = self._augment(ldrs, trueHdr)
+            ldrs, trueHdr = self._augment(ldrs, trueHdr)
             
         # Lineariza as 3 exposições: H_i = (I_i ^ 2.2) / t_i
         hdrInputs = [(img ** 2.2) / t for img, t in zip(ldrs, times)]
         
         inp = np.concatenate(ldrs + hdrInputs, axis=2)
         
-        return inp, trueHdr, flip, dgr
+        inpTensor = torch.from_numpy(inp.transpose(2, 0, 1)).float()
+        hdrTensor = torch.from_numpy(trueHdr.transpose(2, 0, 1)).float()
+        return inpTensor, hdrTensor
