@@ -64,7 +64,6 @@ def train():
             bestLoss = epochLoss
             torch.save(model.state_dict(), os.path.join(ckptDir, "hdr_we_best.pth"))
     
-    torch.save(model.state_dict(), os.path.join(ckptDir, "hrd_we_last.pth"))
     totalTime = time.time() - startTime
     print(f"\nTreino concluído em {totalTime:.1f}s | Melhor Loss: {bestLoss:.6f}")
     
