@@ -10,21 +10,27 @@ import torch
 COLORS_PERMS = list(itertools.permutations([0, 1, 2]))
 
 class KalantariHDRDataset(Dataset):
-    def __init__(self, dataDir='./', patchSize=40, isTrain=True):
+    def __init__(self, dataDir='./', patchSize=40, usePatches=True, isTrain=True):
         self.dataDir = dataDir;
-        self.sceneDirs = sorted([d for d in glob.glob(os.path.join(dataDir, "*")) if os.path.isdir(d)])
         self.isTrain = isTrain
         self.patchSize = patchSize
         
-        if not self.sceneDirs:
-            raise ValueError(f"Nenhuma pasta encontrada em {dataDir}.")
+        self.usePatches = os.path.exists(os.path.join(dataDir, "ldrs.npy"))
+        if self.usePatches:
+            self.ldrs = np.load(os.path.join(dataDir, "ldrs.npy"), mmap_mode="r")
+            self.hdrs = np.load(os.path.join(dataDir, "hdrs.npy"), mmap_mode="r")
+            self.times = np.load(os.path.join(dataDir, "times.npy"))
+            self.sceneDirs = []
+        else:
+            self.sceneDirs = sorted([d for d in glob.glob(os.path.join(dataDir, "*")) if os.path.isdir(d)])
+            if not self.sceneDirs:
+                raise ValueError(f"Nenhuma pasta encontrada em {dataDir}.")
     
     def __len__(self):
-        return len(self.sceneDirs)
+        return len(self.times) if self.usePatches else len(self.sceneDirs)
     
     def _readTif(self, path):
         img = cv.imread(path, cv.IMREAD_UNCHANGED)
-        
         if img is None:
             raise FileNotFoundError(f"Erro ao abrir TIF: {path}")
         
@@ -51,8 +57,8 @@ class KalantariHDRDataset(Dataset):
         return np.maximum(hdr, 0.0)
     
     def _augment(self, ldrs, trueHdr):
-        if self.patchSize is not None:
-            h, w = trueHdr.shape
+        if not self.usePatches and self.patchSize is not None:
+            h, w, _= trueHdr.shape
             x = random.randint(0, h - self.patchSize)
             y = random.randint(0, w - self.patchSize)
             ldrs = [img[x:x + self.patchSize, y:y + self.patchSize] for img in ldrs]
@@ -75,17 +81,73 @@ class KalantariHDRDataset(Dataset):
         trueHdr = trueHdr[:, :, perm].copy()
         
         return ldrs, trueHdr
+    
+    def prepare_patches(self, outDir, patchSize=40, stride=20, threshold=0.5):
+        if self.usePatches:
+            raise ValueError("Patches já estão criados.")
+        
+        os.makedirs(outDir, exist_ok=True)
+        allLdrs, allHdrs, allTimes = [], [] ,[]
+        
+        for idx, sceneDir in enumerate(self.sceneDirs, start=1):
+            tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
+            txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
+            hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
+            
+            ldrs = [self._readTif(i) for i in tifPaths[:3]]
+            times = np.array(self._readExposure(txtPath), dtype=np.float32)
+            trueHdr = self._readHdr(hdrPath)
+            
+            ref = ldrs[1]
+            ldrStack = np.concatenate(ldrs, axis=2)
+            h, w, _ = trueHdr.shape
+            
+            kept = 0
+            for y in range(0, h - patchSize + 1, stride):
+                for x in range(0, w - patchSize + 1, stride):
+                    refPatch = ref[y:y + patchSize, x:x + patchSize]
+                    
+                    under_over_exposed = np.mean((refPatch < 0.1) | (refPatch > 0.9))
+                    if under_over_exposed > threshold:
+                        ldrPatch = (
+                            ldrStack[y:y + patchSize, x:x + patchSize] * 65535.0
+                        ).round().astype(np.uint16)
+                        hdrPatch = trueHdr[y:y + patchSize, x:x + patchSize]
+                        
+                        allLdrs.append(ldrPatch)
+                        allHdrs.append(hdrPatch)
+                        allTimes.append(times)
+                        kept += 1
+            
+            print(f"[{idx:2d}/{len(self.sceneDirs)}] {os.path.basename(sceneDir)} -> {kept} patches")
+
+        print(f"\nTotal de patches selecionados: {len(allLdrs)}")
+        print("Salvando arquivos .npy...")
+
+        np.save(os.path.join(outDir, "ldrs.npy"), np.stack(allLdrs, axis=0))
+        del allLdrs
+        np.save(os.path.join(outDir, "hdrs.npy"), np.stack(allHdrs, axis=0))
+        del allHdrs
+        np.save(os.path.join(outDir, "times.npy"), np.stack(allTimes, axis=0))
+
+        print(f"Concluído! Patches salvos em: {outDir}")
         
     def __getitem__(self, idx):
-        sceneDir = self.sceneDirs[idx]
-        
-        tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
-        txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
-        hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
-        
-        ldrs = [self._readTif(i) for i in tifPaths[:3]]
-        times = self._readExposure(txtPath)
-        trueHdr = self._readHdr(hdrPath)
+        if self.usePatches:
+            ldrStack = self.ldrs[idx].astype(np.float32) / 65535.0
+            ldrs = [ldrStack[:, :, 0:3], ldrStack[:, :, 3:6], ldrStack[:, :, 6:9]]
+            trueHdr = self.hdrs[idx].astype(np.float32).copy()
+            times = self.times[idx]
+        else:
+            sceneDir = self.sceneDirs[idx]
+            
+            tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
+            txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
+            hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
+            
+            ldrs = [self._readTif(i) for i in tifPaths[:3]]
+            times = self._readExposure(txtPath)
+            trueHdr = self._readHdr(hdrPath)
         
         if self.isTrain:
             ldrs, trueHdr = self._augment(ldrs, trueHdr)

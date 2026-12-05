@@ -1,21 +1,21 @@
 import os
+import torch
+
 from dataset import KalantariHDRDataset
+from model import HDRWeightEstimator
+from losses import uLaW2Loss
 
 if __name__ == "__main__":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Rodando em: {device}")
+    
     srcDir = os.path.dirname(os.path.abspath(__file__))
     baseDir = os.path.dirname(srcDir)
     
-    datasetType = "Training"
-    ds = KalantariHDRDataset(f"{baseDir}/dataset/{datasetType}")
+    trainDir = os.path.join(baseDir, "dataset", "Training")
+    patchesDir = os.path.join(baseDir, "dataset", "patches")
+    
+    ds = KalantariHDRDataset(trainDir)
+    ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
+    
     print(f"Total de cenas encontradas: {len(ds)}")
-
-    for i in range(len(ds)):
-        inp, gt, flip, dgr = ds[i]
-        print(f"Input  -> shape: {inp.shape} | min: {inp.min():.4f} | max: {inp.max():.4f}")
-        print(f"Target -> shape: {gt.shape} | min: {gt.min():.4f} | max: {gt.max():.4f}")
-        print(f"Flip: {flip}")
-        
-        if dgr > 0:
-            print(f"Dgr: {dgr * 90} graus")
-        else:
-            print("Dgr: Não mudou\n")
