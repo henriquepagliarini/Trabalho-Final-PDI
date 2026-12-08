@@ -2,21 +2,13 @@ import torch
 import os
 from torch.utils.data import DataLoader
 import time
+import gc
 
 from dataset import KalantariHDRDataset
 from model import HDRWeightEstimator
 from losses import uLaW2Loss
 
 def train():
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Treinando em: {device}")
-    
-    srcDir = os.path.dirname(os.path.abspath(__file__))
-    baseDir = os.path.dirname(srcDir)
-    patchesDir = os.path.join(baseDir, "dataset", "patches")
-    ckptDir = os.path.join(baseDir, "checkpoints")
-    os.makedirs(ckptDir, exist_ok=True)
-    
     epochs = 50
     batchSize = 128
     lr = 1e-4
@@ -27,7 +19,7 @@ def train():
         trainDs,
         batch_size=batchSize,
         shuffle=True,
-        num_workers=4,
+        num_workers=2,
         persistent_workers=True,
         pin_memory=(device.type == "cuda")
     )
@@ -66,6 +58,26 @@ def train():
     
     totalTime = time.time() - startTime
     print(f"\nTreino concluído em {totalTime:.1f}s | Melhor Loss: {bestLoss:.6f}")
-    
+
 if __name__ == "__main__":
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    
+    srcDir = os.path.dirname(os.path.abspath(__file__))
+    baseDir = os.path.dirname(srcDir)
+
+    trainDir = os.path.join(baseDir, "dataset", "Training")
+    patchesDir = os.path.join(baseDir, "dataset", "patches")
+    ckptDir = os.path.join(baseDir, "checkpoints")
+    os.makedirs(ckptDir, exist_ok=True)
+    
+    if not os.path.exists(os.path.join(patchesDir, "ldrs.npy")):
+        ds = KalantariHDRDataset(trainDir)
+        ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
+        del ds
+        gc.collect()
+        print(f"Total de cenas encontradas: {len(ds)}")
+    else:
+        print("Patches já encontrados em disco, pulando preparação.")
+    
+    print(f"Treinando em: {device}")
     train()

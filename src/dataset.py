@@ -112,7 +112,7 @@ class KalantariHDRDataset(Dataset):
                         ldrPatch = (
                             ldrStack[y:y + patchSize, x:x + patchSize] * 65535.0
                         ).round().astype(np.uint16)
-                        hdrPatch = trueHdr[y:y + patchSize, x:x + patchSize]
+                        hdrPatch = trueHdr[y:y + patchSize, x:x + patchSize].copy()
                         
                         allLdrs.append(ldrPatch)
                         allHdrs.append(hdrPatch)
@@ -152,10 +152,10 @@ class KalantariHDRDataset(Dataset):
         if self.isTrain:
             ldrs, trueHdr = self._augment(ldrs, trueHdr)
             
-        # Lineariza as 3 exposições: H_i = (I_i ^ 2.2) / t_i
-        hdrInputs = [(img ** 2.2) / t for img, t in zip(ldrs, times)]
+        # Transforma as imagens ldrs no domínio hdr: Hj(p) = (Ij ^ Y) / tj, onde Y = 2.2 é uma correção gamma
+        hdrDomainLdrs = [(img ** 2.2) / t for img, t in zip(ldrs, times)]
         
-        inp = np.concatenate(ldrs + hdrInputs, axis=2)
+        inp = np.concatenate(ldrs + hdrDomainLdrs, axis=2)
         
         inpTensor = torch.from_numpy(inp.transpose(2, 0, 1)).float()
         hdrTensor = torch.from_numpy(trueHdr.transpose(2, 0, 1)).float()
