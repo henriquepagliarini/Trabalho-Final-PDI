@@ -3,22 +3,25 @@ import os
 import cv2 as cv
 import numpy as np
 import random
+from numpy.lib.format import open_memmap
 import itertools
 from torch.utils.data import Dataset
 import torch
 
 COLORS_PERMS = list(itertools.permutations([0, 1, 2]))
+ALL_AUGS = list(itertools.product(range(4), [False, True], COLORS_PERMS))
 
 class KalantariHDRDataset(Dataset):
-    def __init__(self, dataDir='./', patchSize=40, isTrain=True):
+    def __init__(self, dataDir='./', patchSize=40):
         self.dataDir = dataDir
-        self.isTrain = isTrain
         self.patchSize = patchSize
         
-        self.usePatches = os.path.exists(os.path.join(dataDir, "ldrs.npy"))
+        self.usePatches = os.path.exists(os.path.join(dataDir, "times.npy"))
         if self.usePatches:
-            self.ldrs = np.load(os.path.join(dataDir, "ldrs.npy"), mmap_mode="r")
-            self.hdrs = np.load(os.path.join(dataDir, "hdrs.npy"), mmap_mode="r")
+            self.ldrsPath = os.path.join(dataDir, "ldrs.npy")
+            self.hdrsPath = os.path.join(dataDir, "hdrs.npy")
+            self.ldrs = None
+            self.hdrs = None
             self.times = np.load(os.path.join(dataDir, "times.npy"))
             self.sceneDirs = []
         else:
@@ -56,39 +59,55 @@ class KalantariHDRDataset(Dataset):
         hdr = cv.cvtColor(hdr, cv.COLOR_BGR2RGB).astype(np.float32)
         return np.maximum(hdr, 0.0)
     
-    def _augment(self, ldrs, trueHdr):
-        if not self.usePatches and self.patchSize is not None:
-            h, w, _= trueHdr.shape
-            x = random.randint(0, h - self.patchSize)
-            y = random.randint(0, w - self.patchSize)
-            ldrs = [img[x:x + self.patchSize, y:y + self.patchSize] for img in ldrs]
-            trueHdr = trueHdr[x:x + self.patchSize, y:y + self.patchSize]
-            
-        # 0, 90, 180 e 270 graus
-        k = random.randint(0, 3)
+    def _augment(self, patch, k, flip, perm, isStack=False):
         if k > 0:
-            ldrs = [np.rot90(img, k) for img in ldrs]
-            trueHdr = np.rot90(trueHdr, k)
+            patch = np.rot90(patch, k)
+
+        if flip:
+            patch = np.fliplr(patch)
         
-        # 50% de chande de flipar horizontal
-        if random.random() < 0.5:
-            ldrs = [np.fliplr(img) for img in ldrs]
-            trueHdr = np.fliplr(trueHdr)
-            
-        # Escolhe uma permutação para trocar os canais rgb
-        perm = random.choice(COLORS_PERMS)
-        ldrs = [img[:, :, perm].copy() for img in ldrs]
-        trueHdr = trueHdr[:, :, perm].copy()
-        
-        return ldrs, trueHdr
+        if isStack:
+            perm = list(perm) + [c + 3 for c in perm] + [c + 6 for c in perm]
+        return patch[:, :, perm]
     
-    def prepare_patches(self, outDir, patchSize=40, stride=20, threshold=0.5):
+    def prepare_patches(self, outDir, patchSize=40, stride=20, threshold=0.5, numAugs=10):
         if self.usePatches:
             raise ValueError("Patches já estão criados.")
         
         os.makedirs(outDir, exist_ok=True)
-        allLdrs, allHdrs, allTimes = [], [] ,[]
         
+        print("Contando patches válidos...")
+        totalBase = 0
+        for sceneDir in self.sceneDirs:
+            tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
+            ref = self._readTif(tifPaths[1])
+            h, w, _ = ref.shape
+            for y in range(0, h - patchSize + 1, stride):
+                for x in range(0, w - patchSize + 1, stride):
+                    refPatch = ref[y:y + patchSize, x:x + patchSize]
+                    if np.mean((refPatch < 0.1) | (refPatch > 0.9)) > threshold:
+                        totalBase += 1
+
+        totalPatches = totalBase * numAugs
+        print(f"Patches base: {totalBase} | Com {numAugs} augmentations: {totalPatches} amostras")
+        
+        print("Gerando e gravando direto no disco...")
+        ldrsMem = open_memmap(
+            os.path.join(outDir, "ldrs.npy"),
+            mode="w+",
+            dtype=np.uint16,
+            shape=(totalPatches, patchSize, patchSize, 9),
+        )
+        
+        hdrsMem = open_memmap(
+            os.path.join(outDir, "hdrs.npy"),
+            mode="w+",
+            dtype=np.float32,
+            shape=(totalPatches, patchSize, patchSize, 3),
+        )
+        timesArr = np.empty((totalPatches, 3), dtype=np.float32)
+        
+        writeIdx = 0
         for idx, sceneDir in enumerate(self.sceneDirs, start=1):
             tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
             txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
@@ -102,38 +121,39 @@ class KalantariHDRDataset(Dataset):
             ldrStack = np.concatenate(ldrs, axis=2)
             h, w, _ = trueHdr.shape
             
+            # Sorteia 10 das 48 combinações para esta cena
+            sceneAugs = random.sample(ALL_AUGS, numAugs)
+            
             kept = 0
             for y in range(0, h - patchSize + 1, stride):
                 for x in range(0, w - patchSize + 1, stride):
                     refPatch = ref[y:y + patchSize, x:x + patchSize]
                     
-                    under_over_exposed = np.mean((refPatch < 0.1) | (refPatch > 0.9))
-                    if under_over_exposed > threshold:
-                        ldrPatch = (
+                    if np.mean((refPatch < 0.1) | (refPatch > 0.9)) > threshold:
+                        baseLdr = (
                             ldrStack[y:y + patchSize, x:x + patchSize] * 65535.0
                         ).round().astype(np.uint16)
-                        hdrPatch = trueHdr[y:y + patchSize, x:x + patchSize].copy()
+                        baseHdr = trueHdr[y:y + patchSize, x:x + patchSize]
                         
-                        allLdrs.append(ldrPatch)
-                        allHdrs.append(hdrPatch)
-                        allTimes.append(times)
-                        kept += 1
+                        for k, flip, perm in sceneAugs:
+                            ldrsMem[writeIdx] = self._augment(baseLdr, k, flip, perm, isStack=True)
+                            hdrsMem[writeIdx] = self._augment(baseHdr, k, flip, perm, isStack=False)
+                            timesArr[writeIdx] = times
+                            writeIdx += 1
+                            kept += 1
             
             print(f"[{idx:2d}/{len(self.sceneDirs)}] {os.path.basename(sceneDir)} -> {kept} patches")
 
-        print(f"\nTotal de patches selecionados: {len(allLdrs)}")
-        print("Salvando arquivos .npy...")
-
-        np.save(os.path.join(outDir, "ldrs.npy"), np.stack(allLdrs, axis=0))
-        del allLdrs
-        np.save(os.path.join(outDir, "hdrs.npy"), np.stack(allHdrs, axis=0))
-        del allHdrs
-        np.save(os.path.join(outDir, "times.npy"), np.stack(allTimes, axis=0))
-
-        print(f"Concluído! Patches salvos em: {outDir}")
+        del ldrsMem, hdrsMem
+        np.save(os.path.join(outDir, "times.npy"), timesArr)
+        print(f"\nConcluído! {writeIdx} patches salvos em: {outDir}")
         
     def __getitem__(self, idx):
         if self.usePatches:
+            if self.ldrs is None:
+                self.ldrs = np.load(self.ldrsPath, mmap_mode="r")
+                self.hdrs = np.load(self.hdrsPath, mmap_mode="r")
+                
             ldrStack = self.ldrs[idx].astype(np.float32) / 65535.0
             ldrs = [ldrStack[:, :, 0:3], ldrStack[:, :, 3:6], ldrStack[:, :, 6:9]]
             trueHdr = self.hdrs[idx].astype(np.float32).copy()
@@ -149,12 +169,8 @@ class KalantariHDRDataset(Dataset):
             times = self._readExposure(txtPath)
             trueHdr = self._readHdr(hdrPath)
         
-        if self.isTrain:
-            ldrs, trueHdr = self._augment(ldrs, trueHdr)
-            
         # Transforma as imagens ldrs no domínio hdr: Hj(p) = (Ij ^ Y) / tj, onde Y = 2.2 é uma correção gamma
         hdrDomainLdrs = [(img ** 2.2) / t for img, t in zip(ldrs, times)]
-        
         inp = np.concatenate(ldrs + hdrDomainLdrs, axis=2)
         
         inpTensor = torch.from_numpy(inp.transpose(2, 0, 1)).float()

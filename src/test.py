@@ -38,7 +38,7 @@ def test():
     outDir = os.path.join(baseDir, "results")
     os.makedirs(outDir, exist_ok=True)
 
-    testDs = KalantariHDRDataset(testDir, isTrain=False)
+    testDs = KalantariHDRDataset(testDir)
 
     model = HDRWeightEstimator().to(device)
     model.load_state_dict(torch.load(ckptPath, map_location=device, weights_only=True))

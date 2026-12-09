@@ -9,17 +9,17 @@ from model import HDRWeightEstimator
 from losses import uLaW2Loss
 
 def train():
-    epochs = 50
+    epochs = 30
     batchSize = 128
     lr = 1e-4
     patchSize = 40
     
-    trainDs = KalantariHDRDataset(patchesDir, patchSize=patchSize, isTrain=True)
+    trainDs = KalantariHDRDataset(patchesDir, patchSize=patchSize)
     trainLoader = DataLoader(
         trainDs,
         batch_size=batchSize,
         shuffle=True,
-        num_workers=2,
+        num_workers=4,
         persistent_workers=True,
         pin_memory=(device.type == "cuda")
     )
@@ -70,12 +70,12 @@ if __name__ == "__main__":
     ckptDir = os.path.join(baseDir, "checkpoints")
     os.makedirs(ckptDir, exist_ok=True)
     
-    if not os.path.exists(os.path.join(patchesDir, "ldrs.npy")):
+    if not os.path.exists(os.path.join(patchesDir, "times.npy")):
         ds = KalantariHDRDataset(trainDir)
-        ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5)
+        ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5, numAugs=10)
+        print(f"Total de cenas encontradas: {len(ds)}")
         del ds
         gc.collect()
-        print(f"Total de cenas encontradas: {len(ds)}")
     else:
         print("Patches já encontrados em disco, pulando preparação.")
     
