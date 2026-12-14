@@ -9,7 +9,7 @@ from model import HDRWeightEstimator
 from losses import uLaW2Loss
 
 def train(patchesDir, ckptDir, device, estimateExposure, ckptName):
-    epochs = 30
+    epochs = 10
     batchSize = 128
     lr = 1e-4
     patchSize = 40
