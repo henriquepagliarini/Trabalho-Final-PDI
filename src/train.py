@@ -8,13 +8,16 @@ from dataset import KalantariHDRDataset
 from model import HDRWeightEstimator
 from losses import uLaW2Loss
 
-def train():
+def train(patchesDir, ckptDir, device, estimateExposure, ckptName):
     epochs = 30
     batchSize = 128
     lr = 1e-4
     patchSize = 40
     
-    trainDs = KalantariHDRDataset(patchesDir, patchSize=patchSize)
+    estimar = "COM estimativa de exposição" if estimateExposure else "SEM estimativa (exposição real)"
+    print(f"\n=== Iniciando treino: {estimar} ===")
+    
+    trainDs = KalantariHDRDataset(patchesDir, patchSize=patchSize, estimateExposure=estimateExposure)
     trainLoader = DataLoader(
         trainDs,
         batch_size=batchSize,
@@ -54,10 +57,14 @@ def train():
         
         if epochLoss < bestLoss:
             bestLoss = epochLoss
-            torch.save(model.state_dict(), os.path.join(ckptDir, "hdr_we_best.pth"))
+            torch.save(model.state_dict(), os.path.join(ckptDir, ckptName))
     
     totalTime = time.time() - startTime
-    print(f"\nTreino concluído em {totalTime:.1f}s | Melhor Loss: {bestLoss:.6f}")
+    print(f"Treino ({estimar}) concluído em {totalTime:.1f}s | Melhor Loss: {bestLoss:.6f}")
+    del model, optimizer, trainLoader, trainDs
+    gc.collect()
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -70,7 +77,12 @@ if __name__ == "__main__":
     ckptDir = os.path.join(baseDir, "checkpoints")
     os.makedirs(ckptDir, exist_ok=True)
     
-    if not os.path.exists(os.path.join(patchesDir, "times.npy")):
+    hasPatches = (
+        os.path.exists(os.path.join(patchesDir, "times.npy"))
+        and os.path.exists(os.path.join(patchesDir, "times_est.npy"))
+    )
+    
+    if not hasPatches:
         ds = KalantariHDRDataset(trainDir)
         ds.prepare_patches(patchesDir, patchSize=40, stride=20, threshold=0.5, numAugs=10)
         print(f"Total de cenas encontradas: {len(ds)}")
@@ -78,6 +90,6 @@ if __name__ == "__main__":
         gc.collect()
     else:
         print("Patches já encontrados em disco, pulando preparação.")
-    
-    print(f"Treinando em: {device}")
-    train()
+
+    train(patchesDir, ckptDir, device, estimateExposure=False, ckptName="hdr_we_sem_estimar_best.pth")
+    train(patchesDir, ckptDir, device, estimateExposure=True, ckptName="hdr_we_estimar_best.pth")

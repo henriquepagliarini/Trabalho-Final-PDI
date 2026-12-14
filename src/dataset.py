@@ -12,17 +12,22 @@ COLORS_PERMS = list(itertools.permutations([0, 1, 2]))
 ALL_AUGS = list(itertools.product(range(4), [False, True], COLORS_PERMS))
 
 class KalantariHDRDataset(Dataset):
-    def __init__(self, dataDir='./', patchSize=40):
+    def __init__(self, dataDir='./', patchSize=40, estimateExposure=False):
         self.dataDir = dataDir
         self.patchSize = patchSize
+        self.estimateExposure = estimateExposure
         
-        self.usePatches = os.path.exists(os.path.join(dataDir, "times.npy"))
+        timesFile = "times_est.npy" if estimateExposure else "times.npy"
+        timesPath = os.path.join(dataDir, timesFile)
+        self.usePatches = os.path.exists(os.path.join(dataDir, timesPath))
+        
         if self.usePatches:
             self.ldrsPath = os.path.join(dataDir, "ldrs.npy")
             self.hdrsPath = os.path.join(dataDir, "hdrs.npy")
             self.ldrs = None
             self.hdrs = None
-            self.times = np.load(os.path.join(dataDir, "times.npy"))
+            
+            self.times = np.load(timesPath)
             self.sceneDirs = []
         else:
             self.sceneDirs = sorted([d for d in glob.glob(os.path.join(dataDir, "*")) if os.path.isdir(d)])
@@ -58,6 +63,22 @@ class KalantariHDRDataset(Dataset):
         
         hdr = cv.cvtColor(hdr, cv.COLOR_BGR2RGB).astype(np.float32)
         return np.maximum(hdr, 0.0)
+    
+    def _estimateExposure(self, ldrs, gamma=2.2):
+        def pairRatio(dark, bright):
+            mask = (dark > 0.1) & (dark < 0.9) & (bright > 0.1) & (bright < 0.9)
+            if np.count_nonzero(mask) < 100:
+                mask = (dark > 0.05) & (dark < 0.95) & (bright > 0.05) & (bright < 0.95)
+                if np.count_nonzero(mask) < 100:
+                    return 4.0
+
+            ratios = (bright[mask] / dark[mask]) ** gamma
+            return float(max(np.median(ratios), 1.0))
+
+        t1 = 1.0
+        t2 = pairRatio(ldrs[0], ldrs[1])
+        t3 = t2 * pairRatio(ldrs[1], ldrs[2])
+        return [t1, t2, t3]
     
     def _augment(self, patch, k, flip, perm, isStack=False):
         if k > 0:
@@ -106,6 +127,7 @@ class KalantariHDRDataset(Dataset):
             shape=(totalPatches, patchSize, patchSize, 3),
         )
         timesArr = np.empty((totalPatches, 3), dtype=np.float32)
+        timesEstArr = np.empty((totalPatches, 3), dtype=np.float32)
         
         writeIdx = 0
         for idx, sceneDir in enumerate(self.sceneDirs, start=1):
@@ -115,6 +137,7 @@ class KalantariHDRDataset(Dataset):
             
             ldrs = [self._readTif(i) for i in tifPaths[:3]]
             times = np.array(self._readExposure(txtPath), dtype=np.float32)
+            timesEst = np.array(self._estimateExposure(ldrs), dtype=np.float32)
             trueHdr = self._readHdr(hdrPath)
             
             ref = ldrs[1]
@@ -139,6 +162,7 @@ class KalantariHDRDataset(Dataset):
                             ldrsMem[writeIdx] = self._augment(baseLdr, k, flip, perm, isStack=True)
                             hdrsMem[writeIdx] = self._augment(baseHdr, k, flip, perm, isStack=False)
                             timesArr[writeIdx] = times
+                            timesEstArr[writeIdx] = timesEst
                             writeIdx += 1
                             kept += 1
             
@@ -146,6 +170,7 @@ class KalantariHDRDataset(Dataset):
 
         del ldrsMem, hdrsMem
         np.save(os.path.join(outDir, "times.npy"), timesArr)
+        np.save(os.path.join(outDir, "times_est.npy"), timesEstArr)
         print(f"\nConcluído! {writeIdx} patches salvos em: {outDir}")
         
     def __getitem__(self, idx):
@@ -162,11 +187,14 @@ class KalantariHDRDataset(Dataset):
             sceneDir = self.sceneDirs[idx]
             
             tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
-            txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
             hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
             
             ldrs = [self._readTif(i) for i in tifPaths[:3]]
-            times = self._readExposure(txtPath)
+            if self.estimateExposure:
+                times = self._estimateExposure(ldrs)
+            else:
+                txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
+                times = self._readExposure(txtPath)
             trueHdr = self._readHdr(hdrPath)
         
         # Transforma as imagens ldrs no domínio hdr: Hj(p) = (Ij ^ Y) / tj, onde Y = 2.2 é uma correção gamma
