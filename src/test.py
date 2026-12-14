@@ -41,8 +41,10 @@ def runTest(testDir, ckptPath, outDir, estimateExposure, device):
 
             saveHdr(predHdr, os.path.join(sceneOutDir, "pred.hdr"))
             cv.imwrite(os.path.join(sceneOutDir, "pred.png"), tonemapDisplay(predHdr))
-            cv.imwrite(os.path.join(sceneOutDir, "groundtruth.png"), tonemapDisplay(trueHdr))
-
+            
+            if trueHdr is not None:
+                cv.imwrite(os.path.join(sceneOutDir, "groundtruth.png"), tonemapDisplay(trueHdr))
+                
             print(f"[{idx + 1:2d}/{len(testDs)}] {sceneName} salvo em {sceneOutDir}")
             
 def test():
@@ -51,20 +53,11 @@ def test():
 
     srcDir = os.path.dirname(os.path.abspath(__file__))
     baseDir = os.path.dirname(srcDir)
-    testDir = os.path.join(baseDir, "dataset", "Test", "EXTRA")
-    ckptDir = os.path.join(baseDir, "checkpoints")
-    resultsDir = os.path.join(baseDir, "results")
-    
-    configs = [
-        ("sem_estimar", False, "hdr_we_sem_estimar_best.pth"),
-        ("estimar", True, "hdr_we_estimar_best.pth")
-    ]
+    testDir = os.path.join(baseDir, "dataset", "Test", "hdr")
+    ckptPath = os.path.join(baseDir, "checkpoints", "hdr_we_estimar_best.pth")
+    resultsDir = os.path.join(baseDir, "results", "professor_estimar")
 
-    for folderName, estimateExposure, ckptName in configs:
-        print(f"\n=== Testando: {folderName} ===")
-        ckptPath = os.path.join(ckptDir, ckptName)
-        outDir = os.path.join(resultsDir, folderName)
-        runTest(testDir, ckptPath, outDir, estimateExposure, device)
+    runTest(testDir, ckptPath, resultsDir, estimateExposure=True, device=device)
 
             
     print(f"\nTodos os resultados salvos em: {resultsDir}")

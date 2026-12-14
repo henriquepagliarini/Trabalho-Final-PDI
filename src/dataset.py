@@ -37,13 +37,16 @@ class KalantariHDRDataset(Dataset):
     def __len__(self):
         return len(self.times) if self.usePatches else len(self.sceneDirs)
     
-    def _readTif(self, path):
+    def _readImage(self, path):
         img = cv.imread(path, cv.IMREAD_UNCHANGED)
         if img is None:
             raise FileNotFoundError(f"Erro ao abrir TIF: {path}")
         
-        img = cv.cvtColor(img, cv.COLOR_BGR2RGB)
-        
+        if img.ndim == 3 and img.shape[2] == 4:
+            img = cv.cvtColor(img, cv.COLOR_BGRA2RGB)
+        else:
+            img = cv.cvtColor(img, cv.COLOR_BGR2RGB)
+            
         if img.dtype == np.uint16:
             img = img.astype(np.float32) / 65535.0
         else:
@@ -101,7 +104,7 @@ class KalantariHDRDataset(Dataset):
         totalBase = 0
         for sceneDir in self.sceneDirs:
             tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
-            ref = self._readTif(tifPaths[1])
+            ref = self._readImage(tifPaths[1])
             h, w, _ = ref.shape
             for y in range(0, h - patchSize + 1, stride):
                 for x in range(0, w - patchSize + 1, stride):
@@ -135,7 +138,7 @@ class KalantariHDRDataset(Dataset):
             txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
             hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
             
-            ldrs = [self._readTif(i) for i in tifPaths[:3]]
+            ldrs = [self._readImage(i) for i in tifPaths[:3]]
             times = np.array(self._readExposure(txtPath), dtype=np.float32)
             timesEst = np.array(self._estimateExposure(ldrs), dtype=np.float32)
             trueHdr = self._readHdr(hdrPath)
@@ -185,22 +188,28 @@ class KalantariHDRDataset(Dataset):
             times = self.times[idx]
         else:
             sceneDir = self.sceneDirs[idx]
+            exts = ("*.tif", "*.tiff", "*.png", "*.jpg", "*.jpeg")
+            imgPaths = sorted(p for ext in exts for p in glob.glob(os.path.join(sceneDir, ext)))
             
-            tifPaths = sorted(glob.glob(os.path.join(sceneDir, "*.tif")))
-            hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))[0]
+            ldrs = [self._readImage(p) for p in imgPaths[:3]]
+            ldrs.sort(key=lambda img: float(np.mean(img)))
             
-            ldrs = [self._readTif(i) for i in tifPaths[:3]]
             if self.estimateExposure:
                 times = self._estimateExposure(ldrs)
             else:
                 txtPath = glob.glob(os.path.join(sceneDir, "*.txt"))[0]
                 times = self._readExposure(txtPath)
-            trueHdr = self._readHdr(hdrPath)
+            
+            hdrPath = glob.glob(os.path.join(sceneDir, "*.hdr"))
+            trueHdr = self._readHdr(hdrPath[0]) if hdrPath else None
         
         # Transforma as imagens ldrs no domínio hdr: Hj(p) = (Ij ^ Y) / tj, onde Y = 2.2 é uma correção gamma
         hdrDomainLdrs = [(img ** 2.2) / t for img, t in zip(ldrs, times)]
         inp = np.concatenate(ldrs + hdrDomainLdrs, axis=2)
         
         inpTensor = torch.from_numpy(inp.transpose(2, 0, 1)).float()
-        hdrTensor = torch.from_numpy(trueHdr.transpose(2, 0, 1)).float()
+        hdrTensor = (
+            torch.from_numpy(trueHdr.transpose(2, 0, 1)).float()
+            if trueHdr is not None else None
+        )
         return inpTensor, hdrTensor
